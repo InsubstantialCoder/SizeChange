@@ -479,12 +479,10 @@ public sealed class Plugin : IDalamudPlugin
             SCCharacterState charState;
             if(ContentIdToCharacterScaleMap.ContainsKey(actor->ContentId))
             {
-                Logger.Info("Found the player");
                 charState = ContentIdToCharacterScaleMap[actor->ContentId];
             }
             else
             {
-                Logger.Info("Didn't find the player and making a new one");
                 charState = new SCCharacterState();
                 CopyConfigToCharState(ref charState);
             }
