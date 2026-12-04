@@ -100,16 +100,11 @@ public sealed class Plugin : IDalamudPlugin
     private Thread udpReceiveThread;
     private Stopwatch sendTimer;
     private volatile bool syncing = true;
-    private ulong localContentId;
 
     private uint lastTerritoryType = 0;
     private uint lastInstance = 0;
     private Random rnd = new Random();
     private bool lastSyncConfig = false;
-
-    //TODO: Should probably refactor this into accessing the character state of the local character instead of tracking localScale separately
-    //More room for error doing it in two places like this
-    private float localScale = 0;
 
     public Plugin()
     {
@@ -217,8 +212,8 @@ public sealed class Plugin : IDalamudPlugin
                     scaleMapping[i].MinScaleMultiplier = BitConverter.ToSingle(buf, offset);
                     offset += SIZE_MIN_SCALE_MULT;
                     scaleMapping[i].MaxScaleMultiplier = BitConverter.ToSingle(buf, offset);
-                    //Logger.Info("ContentID {ContentId} has scale {Scale}", scaleMapping[i].ContentId, scaleMapping[i].Scale);
-                    //Logger.Info("numScales is {numScales}", numScales);
+                    offset += SIZE_MAX_SCALE_MULT;
+                    scaleMapping[i].OptionField = BitConverter.ToUInt32(buf, offset);
                 }
 
                 IncomingCharacterUpdates.Enqueue(scaleMapping);
@@ -232,10 +227,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         int len = SIZE_VERSION + SIZE_PACKET_TYPE + SIZE_CHARACTER_UPDATE + (MAX_ADJ_PLAYERS * SIZE_CONTENTID);
         byte[] pkt = new byte[len];
-        while (localContentId == 0L && syncing) 
-        {
-            Thread.Sleep(100);
-        }
+
         if (!syncing) 
         {
             Logger.Warning("Not syncing.");
@@ -285,6 +277,7 @@ public sealed class Plugin : IDalamudPlugin
                 byteArray.CopyTo(pkt, offset);
                 offset += SIZE_MAX_SCALE_MULT;
 
+                uint sync = update.OptionField & SYNC_BIT_VAL;
                 byteArray = BitConverter.GetBytes(update.OptionField);
                 byteArray.CopyTo(pkt, offset);
                 offset += SIZE_OPTIONS;
@@ -353,66 +346,76 @@ public sealed class Plugin : IDalamudPlugin
         //Yes, I know this is ugly. If I end up having to copy this block a third time I'll put it in a function or otherwise refactor.
         if(command == CommandName_Scale || command == CommandName_Shrink || command == CommandName_Grow)
         {
-            char[] charSeparators = new char[] { ' ' };
-            string[] space_separated_args = args.Split(charSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if(space_separated_args.Length == 1)
+            var player = ObjectTable.LocalPlayer;
+            if(player == null)
             {
-                float from_arg;
-                if(float.TryParse(args, out from_arg))
-                {
-                    from_arg = Math.Abs(from_arg);
-                    
-                    if(command == CommandName_Scale)
-                    {
-                        UpdatePlayerScale(from_arg);
-                    }
-                    else if(command == CommandName_Shrink)
-                    {
-                        UpdatePlayerScale(localScale/(1.0f + (from_arg/100.0f)));
-                    }
-                    else if(command == CommandName_Grow)
-                    {
-                        UpdatePlayerScale(localScale*(1.0f + (from_arg/100.0f)));
-                    }
-                }
-            }
-            else if(space_separated_args.Length == 2)
-            {
-                float min_from_arg;
-                float max_from_arg;
-                if(float.TryParse(space_separated_args[0], out min_from_arg) && float.TryParse(space_separated_args[1], out max_from_arg))
-                {
-                    min_from_arg = Math.Abs(min_from_arg);
-                    max_from_arg = Math.Abs(max_from_arg);
-                    float from_random_range = rnd.NextSingle() * (max_from_arg - min_from_arg) + min_from_arg;
-                    var player = ObjectTable.LocalPlayer;
-                    if (player != null) 
-                    {
-
-                        if(command == CommandName_Scale)
-                        {
-                            UpdatePlayerScale(from_random_range);
-                        }
-                        else if(command == CommandName_Shrink)
-                        {
-                            UpdatePlayerScale(localScale/(1.0f + (from_random_range/100.0f)));
-                        }
-                        else if(command == CommandName_Grow)
-                        {
-                            UpdatePlayerScale(localScale*(1.0f + (from_random_range/100.0f)));
-                        }
-                    }
-                }
-                else
-                {
-                    Logger.Warning("Invalid command entered /{command} {args}. Could not parse arguments.", command, args);
-                    return;
-                }
-            }
-            else
-            {
-                Logger.Warning("Invalid command entered. Expected one or two parameters, got {Length}. /{command} {args}", space_separated_args.Length, command, args);
+                Logger.Warning("This shouldn't happen. Unable to retrieve scale because player was not found in object table.");
                 return;
+            }
+            Character* actor = (Character*)(player.Address);
+            if (actor != null) 
+            {
+                if (ContentIdToCharacterScaleMap.TryGetValue(actor->ContentId, out var charState))
+                {
+                    char[] charSeparators = new char[] { ' ' };
+                    string[] space_separated_args = args.Split(charSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if(space_separated_args.Length == 1)
+                    {
+                        float from_arg;
+                        if(float.TryParse(args, out from_arg))
+                        {
+                            from_arg = Math.Abs(from_arg);
+                            
+                            if(command == CommandName_Scale)
+                            {
+                                UpdatePlayerScale(from_arg);
+                            }
+                            else if(command == CommandName_Shrink)
+                            {
+                                UpdatePlayerScale(charState.BaseScale/(1.0f + (from_arg/100.0f)));
+                            }
+                            else if(command == CommandName_Grow)
+                            {
+                                UpdatePlayerScale(charState.BaseScale*(1.0f + (from_arg/100.0f)));
+                            }
+                        }
+                    }
+                    else if(space_separated_args.Length == 2)
+                    {
+                        float min_from_arg;
+                        float max_from_arg;
+                        if(float.TryParse(space_separated_args[0], out min_from_arg) && float.TryParse(space_separated_args[1], out max_from_arg))
+                        {
+                            min_from_arg = Math.Abs(min_from_arg);
+                            max_from_arg = Math.Abs(max_from_arg);
+                            float from_random_range = rnd.NextSingle() * (max_from_arg - min_from_arg) + min_from_arg;
+
+                            if(command == CommandName_Scale)
+                            {
+                                UpdatePlayerScale(from_random_range);
+                            }
+                            else if(command == CommandName_Shrink)
+                            {
+                                UpdatePlayerScale(charState.BaseScale/(1.0f + (from_random_range/100.0f)));
+                            }
+                            else if(command == CommandName_Grow)
+                            {
+                                UpdatePlayerScale(charState.BaseScale*(1.0f + (from_random_range/100.0f)));
+                            }
+                        
+                        }
+                        else
+                        {
+                            Logger.Warning("Invalid command entered /{command} {args}. Could not parse arguments.", command, args);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        Logger.Warning("Invalid command entered. Expected one or two parameters, got {Length}. /{command} {args}", space_separated_args.Length, command, args);
+                        return;
+                    }
+                }
             }
         }
         if(command == CommandName_Speed)
@@ -421,7 +424,6 @@ public sealed class Plugin : IDalamudPlugin
             if(float.TryParse(args, out from_arg))
             {
                 from_arg = Math.Abs(from_arg);
-                var player = ObjectTable.LocalPlayer;
                 from_arg = Math.Clamp(from_arg, ConfigWindow.MINIMUM_SPEED, 25.0f);
                 Configuration.Speed = from_arg / 100.0f;
             }
@@ -458,8 +460,6 @@ public sealed class Plugin : IDalamudPlugin
                 + (Configuration.GrowFromDamage ? GROW_FROM_DAMAGE_BIT_VAL : 0)
                 + (Configuration.OnlyActiveInCombat ? ONLY_ACTIVE_IN_COMBAT_BIT_VAL : 0);
 
-                //Logger.Info("GONNA send out a packet that looks like this: \n scale: {update.BaseScale} \n timestamp: {update.Timestamp} \n ContentId: {update.ContentId} \n Speed: {update.Speed} \n MinScaleMultiplier: {update.MinScaleMultiplier} \n MaxScaleMultiplier: {update.MaxScaleMultiplier} \n Options: {update.OptionField}", 
-                //        update.BaseScale, update.Timestamp, update.ContentId, update.Speed, update.MinScaleMultiplier, update.MaxScaleMultiplier, update.OptionField);
                 OutgoingCharacterUpdates.Add(update);
             }
         }
@@ -644,15 +644,8 @@ public sealed class Plugin : IDalamudPlugin
             float targetScale = (disable || !charState.Enable) ? charState.BaseScale : charState.GrowFromDamage ? 
             Math.Clamp(charState.MaxScaleMultiplier - (charState.MaxScaleMultiplier * hpRatio), charState.MinScaleMultiplier, charState.MaxScaleMultiplier)*charState.BaseScale : 
             Math.Clamp(hpRatio, charState.MinScaleMultiplier, float.PositiveInfinity)*charState.BaseScale;
-            if(charState.Sync)
-            {
-                scale = targetScale;
-            }
-            else
-            {
-                //Logger.Info("Previous scale: {previousScale} targetScale: {targetScale} speed: {charState.Speed}", previousScale, targetScale, charState.Speed);
-                scale = float.Lerp(previousScale, targetScale, charState.Speed);
-            }
+
+            scale = float.Lerp(previousScale, targetScale, charState.Speed);
             
             draw->Scale = new Vector3(scale, scale, scale);
 
@@ -668,13 +661,6 @@ public sealed class Plugin : IDalamudPlugin
                     mountDraw->Scale = new Vector3(scale, scale, scale);
                 }
             }*/
-
-            if(isLocalPlayer)
-            {
-                localContentId = actor->ContentId;
-                localScale = charState.PreviousScale;
-                //Logger.Info("Your scale is {localScale}", localScale);
-            }
         }
     }
     
