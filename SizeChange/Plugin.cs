@@ -571,7 +571,7 @@ public sealed class Plugin : IDalamudPlugin
                 tempAdjacentContentIds[i] = actorContentId;
                 i++;
             }
-            AdjustScale((Character*)actor.Address, disable || (!isLocalPlayer && !Configuration.AlterAnyone), isLocalPlayer);
+            AdjustScale((Character*)actor.Address, isLocalPlayer);
         }
         AdjacentPlayerContentIds = tempAdjacentContentIds;
 
@@ -598,7 +598,7 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     // find the actor's health and shield value and uses that to adjust the model's scale
-    public unsafe void AdjustScale(Character* actor, bool disable, bool isLocalPlayer)
+    public unsafe void AdjustScale(Character* actor, bool isLocalPlayer)
     {
         if (actor == null) return;
         float maxhp = actor->MaxHealth;
@@ -641,7 +641,7 @@ public sealed class Plugin : IDalamudPlugin
             {
                 charState.BaseScale = scale;
             }
-            float targetScale = (disable || !charState.Enable) ? charState.BaseScale : charState.GrowFromDamage ? 
+            float targetScale = (!charState.Enable || (!isLocalPlayer && (!charState.Sync && !Configuration.AlterAnyone))) ? charState.BaseScale : charState.GrowFromDamage ? 
             Math.Clamp(charState.MaxScaleMultiplier - (charState.MaxScaleMultiplier * hpRatio), charState.MinScaleMultiplier, charState.MaxScaleMultiplier)*charState.BaseScale : 
             Math.Clamp(hpRatio, charState.MinScaleMultiplier, float.PositiveInfinity)*charState.BaseScale;
 
