@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net.Sockets;
 using System.Net;
 using System.Threading;
@@ -59,12 +60,14 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IPluginLog Logger { get; private set; } = null!;
+    [PluginService] internal static ITargetManager Targets { get; private set; } = null!;
 
     private const string CommandName_SizeChange = "/sizechange";
     private const string CommandName_Scale = "/scale";
     private const string CommandName_Grow = "/grow";
     private const string CommandName_Shrink = "/shrink";
     private const string CommandName_Speed = "/speed";
+    private const string CommandName_Who = "/who";
     private const string Parameter_Enable = "enable";
     private const string Parameter_Disable = "disable";
     private const int MS_PER_FRAME = 33;
@@ -88,9 +91,10 @@ public sealed class Plugin : IDalamudPlugin
 
     public Configuration Configuration { get; init; }
     private ConfigWindow ConfigWindow { get; init; }
+    public AdjacentCharactersWindow AdjacentCharactersWindow { get; init; }
 
     public readonly WindowSystem WindowSystem = new("SizeChange");
-    private volatile ulong[] AdjacentPlayerContentIds;
+    public volatile (ulong, string)[] AdjacentPlayerContentIds;
     private BlockingCollection<SCCharacterUpdate> OutgoingCharacterUpdates = new BlockingCollection<SCCharacterUpdate>();
     private ConcurrentQueue<SCCharacterUpdate[]> IncomingCharacterUpdates = new ConcurrentQueue<SCCharacterUpdate[]>();
     private Dictionary<ulong, SCCharacterState> ContentIdToCharacterScaleMap = new Dictionary<ulong, SCCharacterState>();
@@ -113,8 +117,10 @@ public sealed class Plugin : IDalamudPlugin
         Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         
         ConfigWindow = new ConfigWindow(this);
+        AdjacentCharactersWindow = new AdjacentCharactersWindow(this);
 
         WindowSystem.AddWindow(ConfigWindow);
+        WindowSystem.AddWindow(AdjacentCharactersWindow);
 
         CommandManager.AddHandler(CommandName_SizeChange, new CommandInfo(OnCommand)
         {
@@ -140,14 +146,18 @@ public sealed class Plugin : IDalamudPlugin
         {
             HelpMessage = "changes how quickly size changes happen"
         });
-        
+
+        CommandManager.AddHandler(CommandName_Who, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Display adjacent synched players"
+        });
         
         PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
         
         PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi += ToggleConfigUi;
 
-        AdjacentPlayerContentIds = new ulong[0];
+        AdjacentPlayerContentIds = new (ulong, string)[0];
 
         udpClient = new UdpClient("sc.rpg.town", PORT);
         udpSendThread = new Thread(SendRemoteData);
@@ -246,7 +256,7 @@ public sealed class Plugin : IDalamudPlugin
                 if (!Configuration.Sync) { Thread.Sleep(100); continue; }
 
                 SCCharacterUpdate update = OutgoingCharacterUpdates.Take();
-                ulong[] localAdjacentPlayerContentIds = AdjacentPlayerContentIds;
+                (ulong, string)[] localAdjacentPlayerContentIds = AdjacentPlayerContentIds;
 
                 byte[] byteArray = BitConverter.GetBytes(update.PacketType);
                 byteArray.CopyTo(pkt, offset);
@@ -282,9 +292,9 @@ public sealed class Plugin : IDalamudPlugin
                 byteArray.CopyTo(pkt, offset);
                 offset += SIZE_OPTIONS;
 
-                foreach(long adjPlayerContentId in localAdjacentPlayerContentIds)
+                foreach((ulong id, string name) adjPlayerContentId in localAdjacentPlayerContentIds)
                 {
-                    byteArray = BitConverter.GetBytes(adjPlayerContentId);
+                    byteArray = BitConverter.GetBytes(adjPlayerContentId.id);
                     byteArray.CopyTo(pkt, offset);
                     offset += SIZE_CONTENTID;
                 }
@@ -346,13 +356,7 @@ public sealed class Plugin : IDalamudPlugin
         //Yes, I know this is ugly. If I end up having to copy this block a third time I'll put it in a function or otherwise refactor.
         if(command == CommandName_Scale || command == CommandName_Shrink || command == CommandName_Grow)
         {
-            var player = ObjectTable.LocalPlayer;
-            if(player == null)
-            {
-                Logger.Warning("This shouldn't happen. Unable to retrieve scale because player was not found in object table.");
-                return;
-            }
-            Character* actor = (Character*)(player.Address);
+            Character* actor = GetCurrentActor();
             if (actor != null) 
             {
                 if (ContentIdToCharacterScaleMap.TryGetValue(actor->ContentId, out var charState))
@@ -368,15 +372,15 @@ public sealed class Plugin : IDalamudPlugin
                             
                             if(command == CommandName_Scale)
                             {
-                                UpdatePlayerScale(from_arg);
+                                UpdatePlayerScale(actor, from_arg);
                             }
                             else if(command == CommandName_Shrink)
                             {
-                                UpdatePlayerScale(charState.BaseScale/(1.0f + (from_arg/100.0f)));
+                                UpdatePlayerScale(actor, charState.BaseScale/(1.0f + (from_arg/100.0f)));
                             }
                             else if(command == CommandName_Grow)
                             {
-                                UpdatePlayerScale(charState.BaseScale*(1.0f + (from_arg/100.0f)));
+                                UpdatePlayerScale(actor, charState.BaseScale*(1.0f + (from_arg/100.0f)));
                             }
                         }
                     }
@@ -392,15 +396,15 @@ public sealed class Plugin : IDalamudPlugin
 
                             if(command == CommandName_Scale)
                             {
-                                UpdatePlayerScale(from_random_range);
+                                UpdatePlayerScale(actor, from_random_range);
                             }
                             else if(command == CommandName_Shrink)
                             {
-                                UpdatePlayerScale(charState.BaseScale/(1.0f + (from_random_range/100.0f)));
+                                UpdatePlayerScale(actor, charState.BaseScale/(1.0f + (from_random_range/100.0f)));
                             }
                             else if(command == CommandName_Grow)
                             {
-                                UpdatePlayerScale(charState.BaseScale*(1.0f + (from_random_range/100.0f)));
+                                UpdatePlayerScale(actor, charState.BaseScale*(1.0f + (from_random_range/100.0f)));
                             }
                         
                         }
@@ -429,6 +433,11 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
+        if(command == CommandName_Who)
+        {
+            AdjacentCharactersWindow.Toggle();
+        }
+
         if(Configuration.Sync)
         {
             QueuePlayerSettingsUpdate((ushort)PacketTypeEnum.Update);
@@ -441,6 +450,11 @@ public sealed class Plugin : IDalamudPlugin
         if(player == null)
         {
             Logger.Warning("Unable to update scale because player was not found in object table");
+            return;
+        }
+
+        if(ClientState.IsGPosing)
+        {
             return;
         }
         Character* actor = (Character*)(player.Address);
@@ -465,15 +479,8 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private unsafe void UpdatePlayerScale(float scale)
+    private unsafe void UpdatePlayerScale(Character* actor, float scale)
     {
-        var player = ObjectTable.LocalPlayer;
-        if(player == null)
-        {
-            Logger.Warning("Unable to update scale because player was not found in object table");
-            return;
-        }
-        Character* actor = (Character*)(player.Address);
         if (actor != null) 
         {
             SCCharacterState charState;
@@ -487,9 +494,8 @@ public sealed class Plugin : IDalamudPlugin
                 CopyConfigToCharState(ref charState);
             }
 
-            //Logger.Info("The charState looks like this before doing anything: \n scale: {charState.BaseScale} \n timestamp: {charState.Timestamp} \n PreviousScale: {charState.PreviousScale} \n Speed: {charState.Speed} \n MinScaleMultiplier: {charState.MinScaleMultiplier} \n MaxScaleMultiplier: {charState.MaxScaleMultiplier} \n Sync: {charState.Sync} \n Enable: {charState.Enable} \n OnlyActiveInCombat: {charState.OnlyActiveInCombat} \n GrowFromDamage: {charState.GrowFromDamage}", 
-             //   charState.BaseScale, charState.Timestamp, charState.PreviousScale, charState.Speed, charState.MinScaleMultiplier, charState.MaxScaleMultiplier, charState.Sync, charState.Enable, charState.OnlyActiveInCombat, charState.GrowFromDamage);
             charState.BaseScale = scale;
+            
             var draw = (CharacterBase*)actor->DrawObject;
             var currentScale = draw->Scale.Y;
             charState.PreviousScale = currentScale;
@@ -502,12 +508,20 @@ public sealed class Plugin : IDalamudPlugin
     {
         bool disable = (ClientState.IsPvP || !Configuration.Enable|| (Configuration.OnlyActiveInCombat && !Condition[ConditionFlag.InCombat]));
         var player = ObjectTable.LocalPlayer;
-        if (player == null) return;
-        ulong[] tempAdjacentContentIds = new ulong[MAX_ADJ_PLAYERS];
+        if (player == null)
+        {
+            return;
+        }
+        Character* currentActor = GetCurrentActor();
+        if (currentActor == null) return;
+        (ulong, string)[] tempAdjacentContentIds = new (ulong, string)[MAX_ADJ_PLAYERS];
 
         uint currentTerritoryType = ClientState.TerritoryType;
         uint currentInstance = ClientState.Instance;
 
+        //TODO: Find some way to combine this with GetCurrentActor. The problem is the ObjectTable.PlayerObjects list doesn't
+        //contain gpose actors so I might need to split out AdjustScale into separate cases - the loop below and 
+        //a single call if gposing. Not ideal, but maybe future me can figure it out.
         ulong localId = ((Character*)player.Address)->ContentId;
         while(IncomingCharacterUpdates.TryDequeue(out SCCharacterUpdate[]? remoteCharStateArray))
         {
@@ -545,6 +559,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             if (actor == null) continue;
             ulong actorContentId = ((Character*)actor.Address)->ContentId;
+            string name = ((Character*)actor.Address)->NameString;
             bool isLocalPlayer = localId == actorContentId;
 
             if(isLocalPlayer)
@@ -554,7 +569,6 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     if (ContentIdToCharacterScaleMap.TryGetValue(actorContentId, out var charState))
                     {
-                        Logger.Info("Zone change detected");
                         var draw = ((Character*)actor.Address)->DrawObject;
                         if(draw != null)
                         {
@@ -568,7 +582,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             else
             {
-                tempAdjacentContentIds[i] = actorContentId;
+                tempAdjacentContentIds[i] = (actorContentId, name);
                 i++;
             }
             AdjustScale((Character*)actor.Address, isLocalPlayer);
@@ -597,17 +611,40 @@ public sealed class Plugin : IDalamudPlugin
         charState.Speed = Configuration.Speed;
     }
 
+    private unsafe Character* GetCurrentActor()
+    {
+        if(ClientState.IsGPosing && Targets.GPoseTarget != null)
+        {
+            return (Character*)Targets.GPoseTarget.Address;
+        }
+        else
+        {
+            var player = ObjectTable.LocalPlayer;
+            if(player == null)
+            {
+                Logger.Warning("Player was not found in object table");
+                return null;
+            }
+            return (Character*)(player.Address);
+        }
+    }
+
     // find the actor's health and shield value and uses that to adjust the model's scale
     public unsafe void AdjustScale(Character* actor, bool isLocalPlayer)
     {
+        if(isLocalPlayer)
+        {
+            actor = GetCurrentActor();
+        }
+
         if (actor == null) return;
+
+        var draw = (CharacterBase*)actor->DrawObject;
+
         float maxhp = actor->MaxHealth;
         float shield = (actor->ShieldValue / 100f) * maxhp;
         float health = actor->Health + shield;
         float hpRatio = health / maxhp;
-
-        var draw = (CharacterBase*)actor->DrawObject;
-
         if (draw != null)
         {
             float scale = draw->Scale.Y;
@@ -618,14 +655,14 @@ public sealed class Plugin : IDalamudPlugin
             {
                 charState = ContentIdToCharacterScaleMap[actor->ContentId];
                 previousScale = charState.PreviousScale;
-                if(!Configuration.Sync && !isLocalPlayer || !charState.Sync && !isLocalPlayer)
+                if(isLocalPlayer)
+                {
+                    CopyConfigToCharState(ref charState);
+                }
+                else if(!Configuration.Sync || !charState.Sync)
                 {
                     charState.BaseScale = 1.0f;
                     charState.Sync = false;
-                    CopyConfigToCharState(ref charState);
-                }
-                else if(isLocalPlayer)
-                {
                     CopyConfigToCharState(ref charState);
                 }
             }
@@ -639,9 +676,15 @@ public sealed class Plugin : IDalamudPlugin
 
             if ((!charState.Sync || isLocalPlayer) && previousScale != scale)
             {
+                Logger.Warning("Hit the case where it looks like something modified scale externally. previousScale is {previousScale} and current scale is {scale}", previousScale, scale);
                 charState.BaseScale = scale;
+                if(ClientState.IsGPosing)
+                {
+                    previousScale = scale;
+                }
             }
-            float targetScale = (!charState.Enable || (!isLocalPlayer && (!charState.Sync && !Configuration.AlterAnyone))) ? charState.BaseScale : charState.GrowFromDamage ? 
+
+            float targetScale = (!charState.Enable || ClientState.IsGPosing || (!isLocalPlayer && (!charState.Sync && !Configuration.AlterAnyone))) ? charState.BaseScale : charState.GrowFromDamage ? 
             Math.Clamp(charState.MaxScaleMultiplier - (charState.MaxScaleMultiplier * hpRatio), charState.MinScaleMultiplier, charState.MaxScaleMultiplier)*charState.BaseScale : 
             Math.Clamp(hpRatio, charState.MinScaleMultiplier, float.PositiveInfinity)*charState.BaseScale;
 
@@ -651,6 +694,7 @@ public sealed class Plugin : IDalamudPlugin
 
             actor->Scale = scale;
             charState.PreviousScale = scale;
+
             ContentIdToCharacterScaleMap[actor->ContentId] = charState;
             /*var mount = actor->Mount.MountObject;
             if(mount != null)
