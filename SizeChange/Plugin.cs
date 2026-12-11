@@ -61,6 +61,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IPluginLog Logger { get; private set; } = null!;
     [PluginService] internal static ITargetManager Targets { get; private set; } = null!;
+    [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
 
     private const string CommandName_SizeChange = "/sizechange";
     private const string CommandName_Scale = "/scale";
@@ -70,6 +71,7 @@ public sealed class Plugin : IDalamudPlugin
     private const string CommandName_Who = "/who";
     private const string Parameter_Enable = "enable";
     private const string Parameter_Disable = "disable";
+    private const string Parameter_Panic = "panic";
     private const int MS_PER_FRAME = 33;
     private const int MAX_ADJ_PLAYERS = 99;
     private const int SIZE_VERSION = sizeof(ushort);
@@ -94,7 +96,7 @@ public sealed class Plugin : IDalamudPlugin
     public AdjacentCharactersWindow AdjacentCharactersWindow { get; init; }
 
     public readonly WindowSystem WindowSystem = new("SizeChange");
-    public volatile (ulong, string)[] AdjacentPlayerContentIds;
+    public volatile (ulong, string, bool)[] AdjacentPlayerContentIds;
     private BlockingCollection<SCCharacterUpdate> OutgoingCharacterUpdates = new BlockingCollection<SCCharacterUpdate>();
     private ConcurrentQueue<SCCharacterUpdate[]> IncomingCharacterUpdates = new ConcurrentQueue<SCCharacterUpdate[]>();
     private Dictionary<ulong, SCCharacterState> ContentIdToCharacterScaleMap = new Dictionary<ulong, SCCharacterState>();
@@ -109,6 +111,7 @@ public sealed class Plugin : IDalamudPlugin
     private uint lastInstance = 0;
     private Random rnd = new Random();
     private bool lastSyncConfig = false;
+    private bool panic = false;
 
     public Plugin()
     {
@@ -157,7 +160,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi += ToggleConfigUi;
 
-        AdjacentPlayerContentIds = new (ulong, string)[0];
+        AdjacentPlayerContentIds = new (ulong, string, bool)[0];
 
         udpClient = new UdpClient("sc.rpg.town", PORT);
         udpSendThread = new Thread(SendRemoteData);
@@ -168,6 +171,41 @@ public sealed class Plugin : IDalamudPlugin
         syncing = true;
         udpSendThread.Start();
         udpReceiveThread.Start();
+    }
+
+    public unsafe void TargetPlayer(ulong contentId)
+    {
+        foreach (var actor in ObjectTable.PlayerObjects)
+        {
+            if (actor == null) continue;
+            ulong actorContentId = ((Character*)actor.Address)->ContentId;
+            if(actorContentId == contentId)
+            {
+                Targets.Target = actor;
+            }
+        }
+    }
+
+    public void UnblockPlayer(ulong contentId)
+    {
+        ChatGui.Print($"Allow user stub {contentId}", "SizeChange", 0xf);
+        Configuration.BlockedPlayers.Remove(contentId);
+        Configuration.Save();
+    }
+
+    public void BlockPlayer(ulong contentId)
+    {
+        ChatGui.Print($"Block user stub {contentId}", "SizeChange", 0xf);
+        if(!Configuration.BlockedPlayers.Contains(contentId))
+        {
+            Configuration.BlockedPlayers.Add(contentId);
+        }
+        Configuration.Save();
+    }
+
+    public bool PlayerIsBlocked(ulong contentId)
+    {
+        return Configuration.BlockedPlayers.Contains(contentId);
     }
 
     public void ReceiveRemoteData()
@@ -224,6 +262,17 @@ public sealed class Plugin : IDalamudPlugin
                     scaleMapping[i].MaxScaleMultiplier = BitConverter.ToSingle(buf, offset);
                     offset += SIZE_MAX_SCALE_MULT;
                     scaleMapping[i].OptionField = BitConverter.ToUInt32(buf, offset);
+                    offset += SIZE_OPTIONS;
+                    if(Configuration.BlockedPlayers.Contains(scaleMapping[i].ContentId))
+                    {
+                        scaleMapping[i].BaseScale = 1;
+                        scaleMapping[i].Speed = Configuration.Speed;
+                        scaleMapping[i].MinScaleMultiplier = Configuration.MinScaleMultiplier;
+                        scaleMapping[i].MaxScaleMultiplier = Configuration.MaxScaleMultiplier;
+                        scaleMapping[i].OptionField = SYNC_BIT_VAL + (Configuration.Enable ? ENABLED_BIT_VAL : 0)
+                            + (Configuration.GrowFromDamage ? GROW_FROM_DAMAGE_BIT_VAL : 0)
+                            + (Configuration.OnlyActiveInCombat ? ONLY_ACTIVE_IN_COMBAT_BIT_VAL : 0);
+                    }
                 }
 
                 IncomingCharacterUpdates.Enqueue(scaleMapping);
@@ -256,7 +305,7 @@ public sealed class Plugin : IDalamudPlugin
                 if (!Configuration.Sync) { Thread.Sleep(100); continue; }
 
                 SCCharacterUpdate update = OutgoingCharacterUpdates.Take();
-                (ulong, string)[] localAdjacentPlayerContentIds = AdjacentPlayerContentIds;
+                (ulong, string, bool)[] localAdjacentPlayerContentIds = AdjacentPlayerContentIds;
 
                 byte[] byteArray = BitConverter.GetBytes(update.PacketType);
                 byteArray.CopyTo(pkt, offset);
@@ -292,7 +341,7 @@ public sealed class Plugin : IDalamudPlugin
                 byteArray.CopyTo(pkt, offset);
                 offset += SIZE_OPTIONS;
 
-                foreach((ulong id, string name) adjPlayerContentId in localAdjacentPlayerContentIds)
+                foreach((ulong id, string name, bool sync) adjPlayerContentId in localAdjacentPlayerContentIds)
                 {
                     byteArray = BitConverter.GetBytes(adjPlayerContentId.id);
                     byteArray.CopyTo(pkt, offset);
@@ -342,6 +391,14 @@ public sealed class Plugin : IDalamudPlugin
             if(args == "")
             {
                 ConfigWindow.Toggle();
+                ChatGui.Print($"Commands:", "SizeChange", 0xf);
+                ChatGui.Print($"/grow <min> [max] [limit]", "SizeChange", 0xf);
+                ChatGui.Print($"/shrink <min> [max] [limit]", "SizeChange", 0xf);
+                ChatGui.Print($"/scale <min> [max]", "SizeChange", 0xf);
+                ChatGui.Print($"/speed <val>", "SizeChange", 0xf);
+                ChatGui.Print($"/sizechange panic  (immediately disables all sizechange scale changes)", "SizeChange", 0xf);
+                ChatGui.Print($"/who (open nearby characters list)", "SizeChange", 0xf);
+                ChatGui.Print($"/sizechange (display this help text and open the SizeChange config window", "SizeChange", 0xf);
             }
             if(args == Parameter_Enable)
             {
@@ -351,18 +408,29 @@ public sealed class Plugin : IDalamudPlugin
             {
                 Configuration.Enable = false;
             }
+            if(args == Parameter_Panic)
+            {
+                ChatGui.Print($"Panic", "SizeChange", 0xf);
+                panic = !panic;
+                ChatGui.Print($"Panic is now {panic}", "SizeChange", 0xd);
+            }
         }
 
-        //Yes, I know this is ugly. If I end up having to copy this block a third time I'll put it in a function or otherwise refactor.
         if(command == CommandName_Scale || command == CommandName_Shrink || command == CommandName_Grow)
         {
+            char[] charSeparators = new char[] { ' ' };
+            string[] space_separated_args = args.Split(charSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if(space_separated_args.Length == 0)
+            {
+                ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
+                ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
+            }
             Character* actor = GetCurrentActor();
             if (actor != null) 
             {
                 if (ContentIdToCharacterScaleMap.TryGetValue(actor->ContentId, out var charState))
                 {
-                    char[] charSeparators = new char[] { ' ' };
-                    string[] space_separated_args = args.Split(charSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     if(space_separated_args.Length == 1)
                     {
                         float from_arg;
@@ -410,13 +478,57 @@ public sealed class Plugin : IDalamudPlugin
                         }
                         else
                         {
-                            Logger.Warning("Invalid command entered /{command} {args}. Could not parse arguments.", command, args);
+                            ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                            ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
+                            ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
+                            ChatGui.Print($"Invalid command entered {command} {args}. Could not parse arguments.");
+                            return;
+                        }
+                    }
+                    else if(space_separated_args.Length == 3)
+                    {
+                        float min_from_arg;
+                        float max_from_arg;
+                        float scale_limit;
+                        if(float.TryParse(space_separated_args[0], out min_from_arg) && float.TryParse(space_separated_args[1], out max_from_arg) && float.TryParse(space_separated_args[2], out scale_limit))
+                        {
+                            min_from_arg = Math.Abs(min_from_arg);
+                            max_from_arg = Math.Abs(max_from_arg);
+                            float from_random_range = rnd.NextSingle() * (max_from_arg - min_from_arg) + min_from_arg;
+
+                            if(command == CommandName_Scale)
+                            {
+                                ChatGui.Print($"Invalid command entered {command} {args}. Scale limit doesn't make sense for scale command.");
+                            }
+                            else if(command == CommandName_Shrink)
+                            {
+                                float final_scale = charState.BaseScale/(1.0f + (from_random_range/100.0f));
+                                final_scale = Math.Clamp(final_scale, scale_limit, float.PositiveInfinity);
+                                UpdatePlayerScale(actor, final_scale);
+                            }
+                            else if(command == CommandName_Grow)
+                            {
+                                float final_scale =  charState.BaseScale*(1.0f + (from_random_range/100.0f));
+                                final_scale = Math.Clamp(final_scale, 0, scale_limit);
+                                UpdatePlayerScale(actor, final_scale);
+                            }
+                        
+                        }
+                        else
+                        {
+                            ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                            ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
+                            ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
+                            ChatGui.Print($"Invalid command entered {command} {args}. Could not parse arguments.");
                             return;
                         }
                     }
                     else
                     {
-                        Logger.Warning("Invalid command entered. Expected one or two parameters, got {Length}. /{command} {args}", space_separated_args.Length, command, args);
+                        ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                        ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
+                        ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
+                        ChatGui.Print($"Invalid command entered. Expected between one and three parameters, got {space_separated_args.Length}. {command} {args}");
                         return;
                     }
                 }
@@ -501,6 +613,7 @@ public sealed class Plugin : IDalamudPlugin
             charState.PreviousScale = currentScale;
 
             ContentIdToCharacterScaleMap[actor->ContentId] = charState;
+            ChatGui.Print($"Scale updated to {scale:G6}", "SizeChange", 0xf);
         }
     }
     
@@ -514,7 +627,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         Character* currentActor = GetCurrentActor();
         if (currentActor == null) return;
-        (ulong, string)[] tempAdjacentContentIds = new (ulong, string)[MAX_ADJ_PLAYERS];
+        (ulong, string, bool)[] tempAdjacentContentIds = new (ulong, string, bool)[MAX_ADJ_PLAYERS];
 
         uint currentTerritoryType = ClientState.TerritoryType;
         uint currentInstance = ClientState.Instance;
@@ -534,7 +647,7 @@ public sealed class Plugin : IDalamudPlugin
                     charState = new SCCharacterState { PreviousScale = 1.0f, Timestamp = 0};
                 }
 
-                if(charState.Timestamp < remoteCharState.Timestamp)
+                if(charState.Timestamp <= remoteCharState.Timestamp)
                 {
                     charState.BaseScale = remoteCharState.BaseScale;
                     charState.Speed = remoteCharState.Speed;
@@ -549,7 +662,9 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 else
                 {
-                    Logger.Info("Update skipped because {remoteCharState} is older than {charState}", remoteCharState, charState);
+                    long remoteTimestamp = remoteCharState.Timestamp;
+                    long charStateTimestamp = charState.Timestamp;
+                    Logger.Info("Update skipped because {remoteTimestamp} is older than {charStateTimestamp}", remoteTimestamp, charStateTimestamp);
                 }
             }
         }
@@ -582,7 +697,14 @@ public sealed class Plugin : IDalamudPlugin
             }
             else
             {
-                tempAdjacentContentIds[i] = (actorContentId, name);
+                bool sync = false;
+                //TODO: At some point I should pull the character scale map stuff out of AdjustScale. 
+                //When I do, this TryGet should also go away. 
+                if(ContentIdToCharacterScaleMap.TryGetValue(actorContentId, out var charState))
+                {
+                    sync = charState.Sync;
+                }
+                tempAdjacentContentIds[i] = (actorContentId, name, sync);
                 i++;
             }
             AdjustScale((Character*)actor.Address, isLocalPlayer);
@@ -689,6 +811,11 @@ public sealed class Plugin : IDalamudPlugin
             Math.Clamp(hpRatio, charState.MinScaleMultiplier, float.PositiveInfinity)*charState.BaseScale;
 
             scale = float.Lerp(previousScale, targetScale, charState.Speed);
+            if(panic)
+            {
+                scale = 1.0f;
+                Logger.Info("Setting all scales to 1");
+            }
             
             draw->Scale = new Vector3(scale, scale, scale);
 

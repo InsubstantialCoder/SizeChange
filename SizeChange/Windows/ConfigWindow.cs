@@ -96,7 +96,7 @@ public class ConfigWindow : Window, IDisposable
             configuration.Save();
         }
 
-        if (ImGui.Button("Show Nearby Synched Players"))
+        if (ImGui.Button("Show Nearby Syncing Players"))
         {
             plugin.AdjacentCharactersWindow.Toggle();
         }
