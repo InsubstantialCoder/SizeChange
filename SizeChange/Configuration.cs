@@ -1,5 +1,6 @@
 ﻿using Dalamud.Configuration;
 using System;
+using System.Collections.Generic;
 
 namespace SizeChange;
 
@@ -19,6 +20,7 @@ public class Configuration : IPluginConfiguration
     public bool Enable { get; set; } = true;
     public bool GrowFromDamage { get; set; } = false;
     public bool Sync { get; set; } = false;
+    public List<ulong> BlockedPlayers = new List<ulong>();
     
     public void Save()
     {

@@ -9,12 +9,15 @@ public class ConfigWindow : Window, IDisposable
 {
     private readonly Configuration configuration;
     public const float MINIMUM_SPEED = 0.00001f;
+
+    private readonly Plugin plugin;
     
     public ConfigWindow(Plugin plugin) : base("SizeChange Config")
     {
         SizeCondition = ImGuiCond.Always;
 
         configuration = plugin.Configuration;
+        this.plugin = plugin;
     }
 
     public void Dispose() { }
@@ -92,7 +95,10 @@ public class ConfigWindow : Window, IDisposable
             configuration.GrowFromDamage = false;
             configuration.Save();
         }
-        
-        ImGui.Text("This plugin is disabled in PVP");
+
+        if (ImGui.Button("Show Nearby Syncing Players"))
+        {
+            plugin.AdjacentCharactersWindow.Toggle();
+        }
     }
 }
