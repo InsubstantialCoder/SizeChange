@@ -187,14 +187,12 @@ public sealed class Plugin : IDalamudPlugin
 
     public void UnblockPlayer(ulong contentId)
     {
-        ChatGui.Print($"Allow user stub {contentId}", "SizeChange", 0xf);
         Configuration.BlockedPlayers.Remove(contentId);
         Configuration.Save();
     }
 
     public void BlockPlayer(ulong contentId)
     {
-        ChatGui.Print($"Block user stub {contentId}", "SizeChange", 0xf);
         if(!Configuration.BlockedPlayers.Contains(contentId))
         {
             Configuration.BlockedPlayers.Add(contentId);
@@ -409,9 +407,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             if(args == Parameter_Panic)
             {
-                ChatGui.Print($"Panic", "SizeChange", 0xf);
                 panic = !panic;
-                ChatGui.Print($"Panic is now {panic}", "SizeChange", 0xd);
             }
         }
 
