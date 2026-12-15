@@ -25,6 +25,10 @@ public class AdjacentCharactersWindow : Window, IDisposable
         (ulong, string, bool)[] localAdjacentPlayerIds = plugin.AdjacentPlayerContentIds;
         foreach ((ulong id, string name, bool syncing) contentIdNameTuple in localAdjacentPlayerIds)
         {
+            if (contentIdNameTuple.id == 0)
+            {
+                continue;
+            }
             if(contentIdNameTuple.syncing)
             {
                 var style = ImGui.GetStyle();
@@ -48,7 +52,7 @@ public class AdjacentCharactersWindow : Window, IDisposable
                 }
                 else
                 {
-                    if (ImGui.Button($"Block##{contentIdNameTuple.id}"))
+                    if (ImGui.Button($"Pause##{contentIdNameTuple.id}"))
                     {
                         plugin.BlockPlayer(contentIdNameTuple.id);
                     }
@@ -58,6 +62,10 @@ public class AdjacentCharactersWindow : Window, IDisposable
 
         foreach ((ulong id, string name, bool syncing) contentIdNameTuple in localAdjacentPlayerIds)
         {
+            if (contentIdNameTuple.id == 0)
+            {
+                continue;
+            }
             if(!contentIdNameTuple.syncing)
             {
                 ImGui.TextColored(0xb0ffffff, contentIdNameTuple.name);

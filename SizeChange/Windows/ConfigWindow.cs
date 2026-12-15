@@ -33,7 +33,7 @@ public class ConfigWindow : Window, IDisposable
         var OnlyActiveInCombat = configuration.OnlyActiveInCombat;
         bool Sync = configuration.Sync;
 
-        if (ImGui.Checkbox("Change Scale on Damage", ref Enable))
+        if (ImGui.Checkbox("Change Scale With Current HP", ref Enable))
         {
             configuration.Enable = Enable;
             configuration.Save();
@@ -57,7 +57,7 @@ public class ConfigWindow : Window, IDisposable
             configuration.Save();
         }
         
-        if (ImGui.Checkbox("Grow From Damage", ref GrowFromDamage))
+        if (ImGui.Checkbox("Grow From HP Loss", ref GrowFromDamage))
         {
             configuration.GrowFromDamage = GrowFromDamage;
             configuration.Save();

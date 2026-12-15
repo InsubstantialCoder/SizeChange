@@ -417,9 +417,10 @@ public sealed class Plugin : IDalamudPlugin
             string[] space_separated_args = args.Split(charSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if(space_separated_args.Length == 0)
             {
-                ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                ChatGui.Print($"/scale <min> [max]. Sets you to a target scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
                 ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
                 ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
+                return;
             }
             Character* actor = GetCurrentActor();
             if (actor != null) 
@@ -473,7 +474,7 @@ public sealed class Plugin : IDalamudPlugin
                         }
                         else
                         {
-                            ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                            ChatGui.Print($"/scale <min> [max]. Sets you to a target scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
                             ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
                             ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
                             ChatGui.Print($"Invalid command entered {command} {args}. Could not parse arguments.");
@@ -511,7 +512,7 @@ public sealed class Plugin : IDalamudPlugin
                         }
                         else
                         {
-                            ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                            ChatGui.Print($"/scale <min> [max]. Sets you to a target scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
                             ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
                             ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
                             ChatGui.Print($"Invalid command entered {command} {args}. Could not parse arguments.");
@@ -520,7 +521,7 @@ public sealed class Plugin : IDalamudPlugin
                     }
                     else
                     {
-                        ChatGui.Print($"/scale <min> [max]. Sets you to a targe scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
+                        ChatGui.Print($"/scale <min> [max]. Sets you to a target scale. With the optional \"max\" you will be a random scale between min and max.", "SizeChange", 0xf);
                         ChatGui.Print($"/grow <min> [max] [limit]. Grows you by a percentage. The optional parameters set a maximum percentage to grow and optional max total scale", "SizeChange", 0xf);
                         ChatGui.Print($"/shrink <min> [max] [limit]. Shrinks you by a percentage. The optional parameters set a maximum percentage to shrink and optional min total scale.", "SizeChange", 0xf);
                         ChatGui.Print($"Invalid command entered. Expected between one and three parameters, got {space_separated_args.Length}. {command} {args}");
@@ -793,7 +794,7 @@ public sealed class Plugin : IDalamudPlugin
 
             if ((!charState.Sync || isLocalPlayer) && previousScale != scale)
             {
-                Logger.Warning("Hit the case where it looks like something modified scale externally. previousScale is {previousScale} and current scale is {scale}", previousScale, scale);
+                //Logger.Warning("Hit the case where it looks like something modified scale externally. previousScale is {previousScale} and current scale is {scale}", previousScale, scale);
                 charState.BaseScale = scale;
                 if(ClientState.IsGPosing)
                 {
