@@ -39,6 +39,15 @@ public class ConfigWindow : Window, IDisposable
             configuration.Save();
         }
 
+        if(configuration.Enable)
+        {
+            if (ImGui.Checkbox("Grow From HP Loss", ref GrowFromDamage))
+            {
+                configuration.GrowFromDamage = GrowFromDamage;
+                configuration.Save();
+            }
+        }
+
         if (ImGui.Checkbox("Sync", ref Sync))
         {
             configuration.Sync = Sync;
@@ -54,12 +63,6 @@ public class ConfigWindow : Window, IDisposable
         if (ImGui.Checkbox("Only Active in Combat", ref OnlyActiveInCombat))
         {
             configuration.OnlyActiveInCombat = OnlyActiveInCombat;
-            configuration.Save();
-        }
-        
-        if (ImGui.Checkbox("Grow From HP Loss", ref GrowFromDamage))
-        {
-            configuration.GrowFromDamage = GrowFromDamage;
             configuration.Save();
         }
 
